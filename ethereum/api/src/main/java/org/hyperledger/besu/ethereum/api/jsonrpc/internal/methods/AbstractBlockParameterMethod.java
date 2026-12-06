@@ -15,8 +15,11 @@
 package org.hyperledger.besu.ethereum.api.jsonrpc.internal.methods;
 
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.JsonRpcRequestContext;
+import org.hyperledger.besu.ethereum.api.jsonrpc.internal.exception.InvalidJsonRpcParameters;
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.exception.RejectedParametersException;
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.parameters.BlockParameter;
+import org.hyperledger.besu.ethereum.api.jsonrpc.internal.parameters.BlockParameterOrBlockHash;
+import org.hyperledger.besu.ethereum.api.jsonrpc.internal.parameters.JsonRpcParameter.JsonRpcParameterException;
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.response.JsonRpcError;
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.response.JsonRpcErrorResponse;
 import org.hyperledger.besu.ethereum.api.jsonrpc.internal.response.JsonRpcResponse;
@@ -26,6 +29,7 @@ import org.hyperledger.besu.ethereum.api.query.BlockchainQueries;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -47,6 +51,45 @@ public abstract class AbstractBlockParameterMethod implements JsonRpcMethod {
   protected abstract BlockParameter blockParameter(JsonRpcRequestContext request);
 
   protected abstract Object resultByBlockNumber(JsonRpcRequestContext request, long blockNumber);
+
+  /**
+   * Reads an optional EIP-1898 block parameter that is not a block hash: a tag, a number, or a
+   * {@code {"blockNumber": ...}} object. Methods that also accept a {@code {"blockHash": ...}}
+   * object resolve it before they call this.
+   *
+   * @param request the JSON-RPC request
+   * @param index the index of the block parameter
+   * @param defaultValue the block parameter to use when the parameter is absent
+   * @return the block parameter
+   * @throws InvalidJsonRpcParameters if the parameter is not a valid block parameter
+   */
+  protected static BlockParameter eip1898BlockParameter(
+      final JsonRpcRequestContext request, final int index, final BlockParameter defaultValue) {
+    try {
+      return request.getOptionalParameter(index, BlockParameter.class).orElse(defaultValue);
+    } catch (final JsonRpcParameterException e) {
+      // BlockParameter only reads strings, so read the {"blockNumber": ...} object here
+      final OptionalLong blockNumber = blockNumberObject(request, index);
+      if (blockNumber.isPresent()) {
+        return new BlockParameter(blockNumber.getAsLong());
+      }
+      throw new InvalidJsonRpcParameters(
+          "Invalid block parameter (index " + index + ")", RpcErrorType.INVALID_BLOCK_PARAMS, e);
+    }
+  }
+
+  private static OptionalLong blockNumberObject(
+      final JsonRpcRequestContext request, final int index) {
+    try {
+      return request
+          .getOptionalParameter(index, BlockParameterOrBlockHash.class)
+          .filter(blockParameter -> blockParameter.getHash().isEmpty())
+          .map(BlockParameterOrBlockHash::getNumber)
+          .orElse(OptionalLong.empty());
+    } catch (final JsonRpcParameterException e) {
+      return OptionalLong.empty();
+    }
+  }
 
   protected BlockchainQueries getBlockchainQueries() {
     return blockchainQueriesSupplier.get();

@@ -117,15 +117,7 @@ public class DebugTraceCall extends AbstractTraceCall {
 
   @Override
   protected BlockParameter blockParameter(final JsonRpcRequestContext request) {
-    final Optional<BlockParameter> maybeBlockParameter;
-    try {
-      maybeBlockParameter = request.getOptionalParameter(1, BlockParameter.class);
-    } catch (JsonRpcParameterException e) {
-      throw new InvalidJsonRpcParameters(
-          "Invalid block parameter (index 1)", RpcErrorType.INVALID_BLOCK_PARAMS, e);
-    }
-
-    return maybeBlockParameter.orElse(BlockParameter.LATEST);
+    return eip1898BlockParameter(request, 1, BlockParameter.LATEST);
   }
 
   @Override

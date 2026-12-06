@@ -59,12 +59,7 @@ public abstract class AbstractEstimateGas extends AbstractBlockParameterMethod {
 
   @Override
   protected BlockParameter blockParameter(final JsonRpcRequestContext request) {
-    try {
-      return request.getOptionalParameter(1, BlockParameter.class).orElse(BlockParameter.PENDING);
-    } catch (JsonRpcParameter.JsonRpcParameterException e) {
-      throw new InvalidJsonRpcParameters(
-          "Invalid block parameter (index 1)", RpcErrorType.INVALID_BLOCK_PARAMS, e);
-    }
+    return eip1898BlockParameter(request, 1, BlockParameter.PENDING);
   }
 
   @Override

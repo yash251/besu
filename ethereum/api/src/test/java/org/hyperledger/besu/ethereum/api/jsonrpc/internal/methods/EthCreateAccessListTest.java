@@ -50,6 +50,7 @@ import org.hyperledger.besu.ethereum.worldstate.WorldStateArchive;
 import org.hyperledger.besu.evm.tracing.AccessListOperationTracer;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.apache.tuweni.bytes.Bytes;
@@ -435,6 +436,30 @@ public class EthCreateAccessListTest {
     final AccessListOperationTracer tracer = createMockTracer(expectedAccessList);
 
     // Set TransactionSimulator.process response
+    mockTransactionSimulatorResult(true, false, MIN_TX_GAS_COST, genesisBlockHeader);
+
+    assertThat(responseWithMockTracer(request, tracer))
+        .usingRecursiveComparison()
+        .isEqualTo(expectedResponse);
+    verify(transactionSimulator, times(1))
+        .process(any(), eq(Optional.empty()), any(), any(), eq(genesisBlockHeader));
+  }
+
+  @Test
+  public void shouldReturnAccessListWhenBlockNumberObjectParamIsPresent() {
+    final JsonRpcRequestContext request =
+        new JsonRpcRequestContext(
+            new JsonRpcRequest(
+                "2.0",
+                METHOD,
+                new Object[] {eip1559TransactionCallParameter(), Map.of("blockNumber", "0x0")}));
+    final List<AccessListEntry> expectedAccessList = generateRandomAccessList();
+
+    final JsonRpcResponse expectedResponse =
+        new JsonRpcSuccessResponse(
+            null, new CreateAccessListResult(expectedAccessList, MIN_TX_GAS_COST));
+    final AccessListOperationTracer tracer = createMockTracer(expectedAccessList);
+
     mockTransactionSimulatorResult(true, false, MIN_TX_GAS_COST, genesisBlockHeader);
 
     assertThat(responseWithMockTracer(request, tracer))

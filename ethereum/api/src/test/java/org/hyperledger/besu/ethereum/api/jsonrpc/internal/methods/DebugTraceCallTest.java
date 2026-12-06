@@ -75,6 +75,18 @@ class DebugTraceCallTest {
   }
 
   @Test
+  void tracesAtBlockNumberObject() {
+    final JsonRpcRequestContext request =
+        new JsonRpcRequestContext(
+            new JsonRpcRequest(
+                "2.0", "debug_traceCall", new Object[] {CALL, Map.of("blockNumber", "0x1")}));
+
+    method.response(request);
+
+    verify(transactionSimulator).process(any(), any(), any(), any(), any(), eq(blockHeader));
+  }
+
+  @Test
   void doesNotRejectTraceConfigWithoutBlockOverrides() {
     method.response(request(Map.of("enableMemory", true)));
 

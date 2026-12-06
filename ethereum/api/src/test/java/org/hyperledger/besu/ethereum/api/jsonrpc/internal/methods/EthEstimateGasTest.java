@@ -401,6 +401,30 @@ public class EthEstimateGasTest {
   }
 
   @Test
+  public void shouldReturnGasEstimateAtBlockNumberObject() {
+    final JsonRpcRequestContext request =
+        ethEstimateGasRequest(eip1559TransactionCallParameter(), Map.of("blockNumber", "0x1"));
+    mockTransientProcessorResultGasEstimate(MIN_TX_GAS_COST, true, false, finalizedBlockHeader);
+
+    final JsonRpcResponse expectedResponse =
+        new JsonRpcSuccessResponse(null, Quantity.create(MIN_TX_GAS_COST));
+
+    assertThat(method.response(request)).usingRecursiveComparison().isEqualTo(expectedResponse);
+  }
+
+  @Test
+  public void shouldRejectBlockNumberObjectWithoutHexPrefix() {
+    final JsonRpcRequestContext request =
+        ethEstimateGasRequest(eip1559TransactionCallParameter(), Map.of("blockNumber", "1"));
+
+    assertThatThrownBy(() -> method.response(request))
+        .isInstanceOfSatisfying(
+            InvalidJsonRpcParameters.class,
+            e -> assertThat(e.getRpcErrorType()).isEqualTo(RpcErrorType.INVALID_BLOCK_PARAMS));
+    verifyNoInteractions(transactionSimulator);
+  }
+
+  @Test
   public void shouldReturnBlockNotFoundForLargeBlockNumber() {
     final JsonRpcRequestContext request =
         ethEstimateGasRequest(eip1559TransactionCallParameter(), "0x100000000000000");
