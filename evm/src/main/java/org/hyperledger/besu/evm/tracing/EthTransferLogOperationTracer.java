@@ -57,6 +57,12 @@ public class EthTransferLogOperationTracer implements OperationTracer {
 
   private static final int LOG0 = 0xA0;
   private static final int LOG4 = 0xA4;
+  private static final int SELFDESTRUCT = 0xFF;
+
+  /** The transfer of a SELFDESTRUCT that is running, logged only if it completes */
+  private PendingTransfer pendingSelfDestruct;
+
+  private record PendingTransfer(Address sender, Address recipient, Wei value) {}
 
   /** Default constructor. */
   public EthTransferLogOperationTracer() {}
@@ -72,16 +78,29 @@ public class EthTransferLogOperationTracer implements OperationTracer {
 
   @Override
   public void tracePreExecution(final MessageFrame frame) {
-    // Emit log if self-destruct
-    if (frame.getCurrentOperation().getOpcode() == 0xFF) {
-      emitSelfDestructLog(frame);
+    pendingSelfDestruct = null;
+    // Read the operands before SELFDESTRUCT moves the balance. The EVM has not checked the stack
+    // yet, so leave an empty stack for SELFDESTRUCT to halt on.
+    if (frame.getCurrentOperation().getOpcode() == SELFDESTRUCT && TracedStack.size(frame) >= 1) {
+      final Address beneficiary = Words.toAddress(TracedStack.item(frame, 0));
+      final Address originator = frame.getRecipientAddress();
+      final MutableAccount originatorAccount = frame.getWorldUpdater().getAccount(originator);
+      pendingSelfDestruct =
+          new PendingTransfer(originator, beneficiary, originatorAccount.getBalance());
     }
   }
 
   @Override
   public void tracePostExecution(
       final MessageFrame frame, final Operation.OperationResult operationResult) {
-    if (operationResult.getHaltReason() != null) {
+    final PendingTransfer selfDestruct = pendingSelfDestruct;
+    pendingSelfDestruct = null;
+    if (operationResult.getHaltReason() != null
+        || frame.getState() == MessageFrame.State.EXCEPTIONAL_HALT) {
+      return;
+    }
+    if (selfDestruct != null) {
+      emitTransferLogs(selfDestruct.sender(), selfDestruct.recipient(), selfDestruct.value());
       return;
     }
     final int opcode = frame.getCurrentOperation().getOpcode();
@@ -102,14 +121,6 @@ public class EthTransferLogOperationTracer implements OperationTracer {
         logs.removeLast();
       }
     }
-  }
-
-  private void emitSelfDestructLog(final MessageFrame frame) {
-    final Address beneficiaryAddress = Words.toAddress(TracedStack.item(frame, 0));
-    final Address originatorAddress = frame.getRecipientAddress();
-    final MutableAccount originatorAccount = frame.getWorldUpdater().getAccount(originatorAddress);
-    final Wei originatorBalance = originatorAccount.getBalance();
-    emitTransferLogs(frame.getRecipientAddress(), beneficiaryAddress, originatorBalance);
   }
 
   private void emitTransferLogs(final Address sender, final Address recipient, final Wei value) {
