@@ -455,6 +455,51 @@ public class DefaultBlockchainTest {
   }
 
   @Test
+  public void appendBlockThatFailsToCommitIsNotCached() {
+    final BlockDataGenerator gen = new BlockDataGenerator();
+    final CommitFailingKeyValueStorage chainStorage = new CommitFailingKeyValueStorage();
+    final Block genesisBlock = gen.genesisBlock();
+    final DefaultBlockchain blockchain =
+        createMutableBlockchainWithCaches(chainStorage, genesisBlock);
+    final Block block = blockWithTwoTransactions(gen, genesisBlock);
+    final List<TransactionReceipt> receipts = gen.receipts(block);
+
+    chainStorage.failNextCommit();
+    assertThatThrownBy(() -> blockchain.appendBlock(block, receipts))
+        .isInstanceOf(StorageException.class);
+
+    assertThat(blockchain.contains(block.getHash())).isFalse();
+    assertThat(blockchain.getBlockHeader(block.getHash())).isEmpty();
+    assertThat(blockchain.getBlockBody(block.getHash())).isEmpty();
+    assertThat(blockchain.getTxReceipts(block.getHash())).isEmpty();
+    assertBlockIsHead(blockchain, genesisBlock);
+
+    blockchain.appendBlock(block, receipts);
+
+    assertBlockIsHead(blockchain, block);
+    assertTotalDifficultiesAreConsistent(blockchain, block);
+  }
+
+  @Test
+  public void appendUnconnectedBlockIsNotCached() {
+    final BlockDataGenerator gen = new BlockDataGenerator();
+    final Block genesisBlock = gen.genesisBlock();
+    final DefaultBlockchain blockchain =
+        createMutableBlockchainWithCaches(new InMemoryKeyValueStorage(), genesisBlock);
+
+    final Block newBlock =
+        gen.block(new BlockOptions().setBlockNumber(1L).setParentHash(Hash.ZERO));
+    final List<TransactionReceipt> receipts = gen.receipts(newBlock);
+    assertThatThrownBy(() -> blockchain.appendBlock(newBlock, receipts))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThat(blockchain.contains(newBlock.getHash())).isFalse();
+    assertThat(blockchain.getBlockHeader(newBlock.getHash())).isEmpty();
+    assertThat(blockchain.getBlockBody(newBlock.getHash())).isEmpty();
+    assertThat(blockchain.getTxReceipts(newBlock.getHash())).isEmpty();
+  }
+
+  @Test
   public void createSmallChain() {
     final BlockDataGenerator gen = new BlockDataGenerator();
     final List<Block> chain = gen.blockSequence(3);
@@ -1920,6 +1965,12 @@ public class DefaultBlockchainTest {
             false);
   }
 
+  private DefaultBlockchain createMutableBlockchainWithCaches(
+      final KeyValueStorage kvStore, final Block genesisBlock) {
+    return createMutableBlockchain(
+        kvStore, new InMemoryKeyValueStorage(), genesisBlock, "/data/test", 512, 512);
+  }
+
   private Blockchain createBlockchain(
       final KeyValueStorage kvStore, final KeyValueStorage kvStorageVariables) {
     return DefaultBlockchain.create(
@@ -2066,6 +2117,49 @@ public class DefaultBlockchainTest {
               Thread.currentThread().interrupt();
               throw new IllegalStateException("Interrupted while waiting to release the commit", e);
             }
+          }
+          transaction.commit();
+        }
+
+        @Override
+        public void rollback() {
+          transaction.rollback();
+        }
+
+        @Override
+        public void close() {
+          transaction.close();
+        }
+      };
+    }
+  }
+
+  private static class CommitFailingKeyValueStorage extends InMemoryKeyValueStorage {
+    private final AtomicBoolean failNextCommit = new AtomicBoolean();
+
+    void failNextCommit() {
+      failNextCommit.set(true);
+    }
+
+    @Override
+    public KeyValueStorageTransaction startTransaction() {
+      final KeyValueStorageTransaction transaction = super.startTransaction();
+      return new KeyValueStorageTransaction() {
+        @Override
+        public void put(final byte[] key, final byte[] value) {
+          transaction.put(key, value);
+        }
+
+        @Override
+        public void remove(final byte[] key) {
+          transaction.remove(key);
+        }
+
+        @Override
+        public void commit() {
+          if (failNextCommit.compareAndSet(true, false)) {
+            transaction.rollback();
+            throw new StorageException("Simulated commit failure");
           }
           transaction.commit();
         }
